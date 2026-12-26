@@ -1,0 +1,1 @@
+{"attachments":[],"errors":[{"message":"Logout to Application failed: Error: locator.click: Target page, context or browser has been closed","trace":"Error: locator.click: Target page, context or browser has been closed\n    at C:\\Visual Studio\\Playwright_GithubActions\\tests\\githubActionsTest.spec.ts:29:43","status":"broken","timestamp":1798269294170}]}
