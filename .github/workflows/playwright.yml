@@ -1,27 +1,146 @@
-name: Playwright Tests
+# Run manually: repo → Actions → Playwright Tests → Run workflow → choose options → Run workflow
+
+name: 🎭 Playwright Tests
+
+# WHEN the pipeline runs
 on:
-  push:
-    branches: [ main, master ]
-  pull_request:
-    branches: [ main, master ]
+  push:                     # every push to main
+    branches: [main]
+  pull_request:             # every pull request into main
+    branches: [main]
+  workflow_dispatch:        # manual run with dropdowns
+    inputs:
+      test_suite:
+        description: "Select test suite"
+        type: choice
+        options:            # add @smoke / @regression here once tests have those tags
+          - all
+          - "@jenkins"
+        default: all
+      browser:
+        description: "Select browser"
+        type: choice
+        options:            # add firefox / webkit after enabling them in playwright.config.ts
+          - chromium
+        default: chromium
+      mode:
+        description: "Run mode"
+        type: choice
+        options:
+          - headless
+          - headed
+        default: headless
+
+# Give the pipeline read-only access to the code
+permissions:
+  contents: read
+
+# Cancel an older run when a newer one starts on the same branch
+concurrency:
+  group: playwright-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
-    timeout-minutes: 60
-    runs-on: ubuntu-latest
+    name: Run Playwright tests
+    runs-on: ubuntu-latest          # fresh Linux machine for each run
+    timeout-minutes: 30             # stop if the job hangs
+
+    env:
+      CI: "true"                    # config uses this for headless, retries and workers
+      SUITE: ${{ inputs.test_suite || 'all' }}
+      BROWSER: ${{ inputs.browser || 'chromium' }}
+      MODE: ${{ inputs.mode || 'headless' }}
+
     steps:
-    - uses: actions/checkout@v4
-    - uses: actions/setup-node@v4
-      with:
-        node-version: lts/*
-    - name: Install dependencies
-      run: npm ci
-    - name: Install Playwright Browsers
-      run: npx playwright install --with-deps
-    - name: Run Playwright tests
-      run: npx playwright test
-    - uses: actions/upload-artifact@v4
-      if: ${{ !cancelled() }}
-      with:
-        name: playwright-report
-        path: playwright-report/
-        retention-days: 30
+      # Downloads your code onto the runner
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v6
+
+      # Installs Node.js and caches npm downloads for faster runs
+      - name: 🟢 Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+
+      # Installs the exact versions from package-lock.json
+      - name: 📦 Install dependencies
+        run: npm ci
+
+      # Installs only the selected browser and its Linux libraries
+      - name: 🎭 Install Playwright browser
+        run: npx playwright install --with-deps "$BROWSER"
+
+      # Stops early with a clear message if login secrets are missing
+      - name: 🔐 Check secrets
+        env:
+          APP_USER: ${{ secrets.APP_USER }}
+          APP_PASS: ${{ secrets.APP_PASS }}
+        run: |
+          if [ -z "$APP_USER" ] || [ -z "$APP_PASS" ]; then
+            echo "::error::Add APP_USER and APP_PASS in Settings > Secrets and variables > Actions"
+            exit 1
+          fi
+
+      # Removes old files so only this run appears in the reports
+      - name: 🧹 Clean old files
+        run: rm -rf allure-results allure-report playwright-report test-results configuration/.env
+
+      # Runs the tests; secrets are passed as environment variables
+      - name: 🧪 Run Playwright tests
+        env:
+          APP_USER: ${{ secrets.APP_USER }}
+          APP_PASS: ${{ secrets.APP_PASS }}
+        run: |
+          ARGS=(--project="$BROWSER")
+          if [ "$SUITE" != "all" ]; then ARGS+=(--grep "$SUITE"); fi
+          if [ "$MODE" = "headed" ]; then
+            xvfb-run npx playwright test "${ARGS[@]}" --headed   # virtual screen on Linux
+          else
+            npx playwright test "${ARGS[@]}"
+          fi
+
+      # Builds the Allure HTML report, even if tests failed
+      - name: 📈 Generate Allure report
+        if: ${{ !cancelled() }}
+        run: npx --yes allure-commandline@2.34.1 generate allure-results --clean -o allure-report
+
+      # Saves the Playwright HTML report for download
+      - name: 📊 Upload Playwright report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 14
+
+      # Saves the Allure report for download
+      - name: 📋 Upload Allure report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: allure-report
+          path: allure-report/
+          retention-days: 14
+
+      # Saves JUnit XML, screenshots, videos and traces
+      - name: 🗂️ Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-results
+          path: test-results/
+          retention-days: 14
+
+      # Shows a short result on the run's summary page
+      - name: 📝 Write run summary
+        if: always()
+        run: |
+          {
+            echo "## Playwright run"
+            echo "- Status: ${{ job.status }}"
+            echo "- Suite: $SUITE"
+            echo "- Browser: $BROWSER"
+            echo "- Mode: $MODE"
+          } >> "$GITHUB_STEP_SUMMARY"
