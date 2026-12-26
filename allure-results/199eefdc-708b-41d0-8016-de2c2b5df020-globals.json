@@ -1,1 +1,0 @@
-{"attachments":[],"errors":[{"message":"Launching Browser failed: \"beforeAll\" hook timeout of 30000ms exceeded.","trace":"\"beforeAll\" hook timeout of 30000ms exceeded.\n    at C:\\Visual Studio\\Playwright_GithubActions\\tests\\githubActionsTest.spec.ts:10:6","status":"broken","timestamp":1798269311466}]}
